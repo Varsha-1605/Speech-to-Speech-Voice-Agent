@@ -1,62 +1,106 @@
-# Amazon Nova 2 Sonic Python Streaming Implementation
+# Amazon Nova 2 Sonic Console Streaming (Python)
 
-This repository contains Python scripts that implement real-time audio streaming applications integrating with Amazon Nova 2 Sonic model. These implementations enable natural conversational interactions through a command-line interface while leveraging Amazon's powerful Nova 2 Sonic model for processing and generating responses.
+This project is a modular, real-time speech-to-speech console client for Amazon Bedrock Nova Sonic (`amazon.nova-2-sonic-v1:0`).
 
-## Available Implementations
+It streams microphone audio to Bedrock, plays assistant audio in real time, supports barge-in, and handles model tool-use events.
 
-This repository includes three different implementations of the Nova 2 Sonic model:
+## Current Project Status
 
-1. **nova_sonic_simple.py**: A basic implementation that demonstrates how events are structured in the bidirectional streaming API. This version does not support barge-in functionality (interrupting the assistant while it's speaking) and does not implement true bidirectional communication.
+The repository has been refactored into a modular structure.
 
-2. **nova_sonic.py**: The full-featured implementation with real bidirectional communication and barge-in support. This allows for more natural conversations where users can interrupt the assistant while it's speaking, similar to human conversations.
+- Primary entry point: `main.py`
+- Alternate legacy/experimental script: `latest5.py`
+- Core runtime modules: `core/`, `services/`, plus top-level helper modules (`tool_handler.py`, `utils.py`)
 
-3. **nova_sonic_tool_use.py**: An advanced implementation that extends the bidirectional communication capabilities with tool use examples. This version demonstrates how Nova 2 Sonic can interact with external tools and APIs to provide enhanced functionality.
+If you are starting fresh, use `main.py`.
 
 ## Features
 
-- Real-time audio streaming from your microphone to AWS Bedrock
-- Bidirectional communication with Nova 2 Sonic model
-- Audio playback of Nova 2 Sonic responses
-- Simple console-based interface showing transcripts
-- Support for debug mode with verbose logging
-- Barge-in capability (in nova_sonic.py and nova_sonic_tool_use.py)
-- Tool use integration examples (in nova_sonic_tool_use.py)
+- Real-time microphone input and speaker output using PyAudio
+- Bidirectional Bedrock streaming with Nova Sonic
+- Barge-in handling (interrupt assistant output when user starts speaking)
+- Stream pooling with warm spare stream for fast reconnects
+- Keepalive ping loop to reduce idle disconnects
+- Tool-use handling with async execution and timeout protection
+- Per-turn latency logging (thinking and time-to-first-audio)
+- Rotating log file + optional debug console verbosity
+
+## Architecture
+
+### Entry points
+
+- `main.py`: production-ready orchestrator using `StreamPool`
+- `latest5.py`: older monolithic script kept for reference/testing
+
+### Core modules
+
+- `core/bedrock_manager.py`
+   - Bedrock stream lifecycle
+   - event send/receive loop
+   - event dispatch (`textOutput`, `audioOutput`, `toolUse`, etc.)
+   - tool request scheduling and result return
+- `core/stream_pool.py`
+   - maintains active + spare stream managers
+   - reconnect strategy with exponential backoff
+   - keepalive pings for active and spare streams
+- `services/audio_streamer.py`
+   - PyAudio input callback and output playback loop
+   - forwards user audio to stream manager
+   - handles barge-in output queue flush
+- `services/events.py`
+   - JSON event builders for Bedrock bidirectional protocol
+- `tool_handler.py`
+   - async tool execution with timeout (`TOOL_TIMEOUT_SECS`)
+   - built-in tools: `getDateAndTimeTool`, `trackOrderTool`
+- `utils.py`
+   - logger setup + rotating file handler
+   - per-turn latency tracker (`TurnTimer`)
+- `config.py`
+   - audio, queue, timeout, keepalive, and reconnect constants
 
 ## Prerequisites
 
-- Python 3.12
-- AWS Account with Bedrock access
-- AWS CLI configured with appropriate credentials
-- Working microphone and speakers
+- Python 3.12+
+- AWS account with Bedrock model access for Nova Sonic
+- AWS credentials configured in environment (or standard AWS credential chain)
+- Working microphone and speaker/headset
 
 ## Installation
 
-1. Create and activate a virtual environment:
+1. Create and activate a virtual environment.
 
-First, navigate to the root folder of the project and create a virtual environment:
+Windows (PowerShell):
 
 ```bash
-# Create a virtual environment
 python -m venv .venv
-
-# Activate the virtual environment
-# On macOS/Linux:
-source .venv/bin/activate
-# On Windows:
-# .venv\Scripts\activate
+.venv\Scripts\Activate.ps1
 ```
 
-2. Install all dependencies:
-
-With the virtual environment activated, install the required packages:
+macOS/Linux:
 
 ```bash
-python -m pip install -r requirements.txt --force-reinstall
+python -m venv .venv
+source .venv/bin/activate
 ```
 
-2. Configure AWS credentials:
+2. Install dependencies.
 
-The application uses environment variables for AWS authentication. Set these before running the application:
+```bash
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+```
+
+3. Ensure AWS credentials are available.
+
+Windows (PowerShell):
+
+```powershell
+$env:AWS_ACCESS_KEY_ID="your-access-key"
+$env:AWS_SECRET_ACCESS_KEY="your-secret-key"
+$env:AWS_DEFAULT_REGION="us-east-1"
+```
+
+macOS/Linux:
 
 ```bash
 export AWS_ACCESS_KEY_ID="your-access-key"
@@ -64,144 +108,118 @@ export AWS_SECRET_ACCESS_KEY="your-secret-key"
 export AWS_DEFAULT_REGION="us-east-1"
 ```
 
-## Usage
+Notes:
+- `main.py` calls `load_dotenv()`, so `.env` can also be used.
+- Default model and region are currently set in code: `amazon.nova-2-sonic-v1:0`, `us-east-1`.
 
-Run any of the scripts in standard mode:
+## Run
 
-```bash
-# Basic implementation (no barge-in, great start to understand event structure)
-python nova_sonic_simple.py
-
-# Full implementation with bidirectional communication and barge-in
-python nova_sonic.py
-
-# Advanced implementation with tool use examples
-python nova_sonic_tool_use.py
-```
-
-Or with debug mode for verbose logging:
+Standard mode:
 
 ```bash
-python nova_sonic.py --debug
+python main.py
 ```
 
-### How it works
+Debug mode:
 
-1. When you run the script, it will:
-   - Connect to AWS Bedrock
-   - Initialize a streaming session
-   - Start capturing audio from your microphone
-   - Stream the audio to the Nova 2 Sonic model
-   - Play back audio responses through your speakers
-   - Display transcripts in the console
+```bash
+python main.py --debug
+```
 
-2. During the conversation:
-   - Your speech will be transcribed and shown as "User: [transcript]"
-   - The Nova 2 Sonic's responses will be shown as "Assistant: [response]"
-   - Audio responses will be played through your speakers
+Stop session by pressing Enter.
 
-3. To end the conversation:
-   - Press Enter at any time
-   - The script will properly close the connection and exit
+## Runtime Flow
 
-## Implementation Details
+1. `main.py` initializes logging and creates `StreamPool`.
+2. `StreamPool` opens an active Bedrock stream and starts warming a spare stream.
+3. `AudioStreamer` opens input/output audio devices.
+4. Audio input chunks are streamed to Bedrock.
+5. Assistant audio output chunks are played through speakers.
+6. If stream drops, pool promotes spare stream or reconnects with backoff.
+7. Tool-use events are executed asynchronously and results are sent back to Bedrock.
 
-### nova_sonic_simple.py
-This implementation provides a basic example of how to interact with the bidirectional streaming API. It:
-- Demonstrates the event structure used by Nova 2 Sonic
-- Provides a simple one-way communication flow
-- Does not support barge-in (interrupting the assistant)
-- Does not implement true bidirectional communication
-- Useful for understanding the fundamentals of the API
+## Configuration
 
-### nova_sonic.py
-This is the full-featured implementation that:
-- Supports true bidirectional communication
-- Implements barge-in functionality allowing users to interrupt the assistant
-- Provides a more natural conversational experience
-- Handles audio streaming in both directions simultaneously
-- Includes improved error handling and session management
+Tune these values in `config.py`:
 
-### nova_sonic_tool_use.py
-This advanced implementation extends the bidirectional capabilities with:
-- Tool use examples showing how Nova 2 Sonic can interact with external tools
-- Demonstrates how to structure tool use requests and handle responses
-- Shows integration patterns for enhancing Nova 2 Sonic with additional capabilities
-- Includes examples of practical tool integrations
+- `INPUT_SAMPLE_RATE` (default `16000`)
+- `OUTPUT_SAMPLE_RATE` (default `24000`)
+- `CHUNK_SIZE` (default `1024`)
+- `AUDIO_QUEUE_MAXSIZE` (default `200`)
+- `TOOL_TIMEOUT_SECS` (default `20.0`)
+- `KEEPALIVE_INTERVAL_S` (default `10.0`)
+- `RECONNECT_MAX_TRIES` (default `5`)
+- `RECONNECT_BASE_DELAY` (default `1.0`)
 
-## Customization
+You can also update the assistant behavior by editing `DEFAULT_SYSTEM_PROMPT` in `core/bedrock_manager.py`.
 
-You can modify the following parameters in the scripts:
+## Logging
 
-- `SAMPLE_RATE`: Audio sample rate (default: 16000 Hz for input, 24000 Hz for output)
-- `CHANNELS`: Number of audio channels (default: 1)
-- `CHUNK_SIZE`: Audio buffer size (varies by implementation)
+- Log file path: `logs/bedrock_stream.log`
+- File logging is always DEBUG level.
+- Console logging is INFO by default, DEBUG when `--debug` is used.
+- Rotating log file is configured (10 MB, 5 backups).
 
-You can also customize the system prompt by modifying the `default_system_prompt` variable in the `initialize_stream` method.
+Latency metrics are logged per user turn:
+
+- Thinking latency (`T1 - T0`)
+- Synthesis latency (`T2 - T1`)
+- Time to first audio (`T2 - T0`)
+
+## Built-in Tools
+
+`ToolHandler` currently supports:
+
+- `getDateAndTimeTool`
+   - Returns PST-based date and time details
+- `trackOrderTool`
+   - Simulated order tracking response by `orderId`
+   - Optional `requestNotifications` flag
 
 ## Troubleshooting
 
-1. **Audio Input Issues**
-   - Ensure your microphone is properly connected and selected as the default input device
-   - Try increasing the chunk size if you experience audio stuttering
-   - If you encounter issues with PyAudio installation:
+### 1) PyAudio install issues
 
-      **On macOS:**
-      ```bash
-      brew install portaudio
-      ```
+Windows:
 
-      **On Ubuntu/Debian:**
-
-      ```bash
-      sudo apt-get install portaudio19-dev
-      ```
-
-      **On Windows:** 
-
-      ```bash
-      # Install PyAudio binary directly using pip
-      pip install pipwin
-      pipwin install pyaudio
-      ```
-
-      Alternatively, Windows users can download pre-compiled PyAudio wheels from:
-      https://www.lfd.uci.edu/~gohlke/pythonlibs/#pyaudio
-      ```bash
-      # Example for Python 3.12, 64-bit Windows
-      pip install PyAudio‑0.2.11‑cp312‑cp312‑win_amd64.whl
-      ```
-
-2. **Audio Output Issues**
-   - Verify your speakers are working and not muted
-   - Check that the audio output device is properly selected
-
-3. **AWS Connection Issues**
-   - Verify your AWS credentials are correctly configured as environment variables
-   - Ensure you have access to the AWS Bedrock service
-   - Check your internet connection
-
-4. **Debug Mode**
-   - Run with the `--debug` flag to see detailed logs
-   - This can help identify issues with the connection or audio processing
-
-## Data Flow
-
-```
-User Speech → PyAudio → Amazon Nova 2 Sonic Model → Audio Output
-     ↑                                                      ↓
-     └──────────────────────────────────────────────────────┘
-                          Conversation
+```bash
+pip install pipwin
+pipwin install pyaudio
 ```
 
-For tool use implementation, the flow extends to:
+macOS:
 
-```
-User Speech → PyAudio → Amazon Nova 2 Sonic Model → Tool Execution → Audio Output
-     ↑                                                                      ↓
-     └──────────────────────────────────────────────────────────────────────┘
-                                  Conversation
+```bash
+brew install portaudio
 ```
 
-## Known Limitation
-> **Warning:** Use a headset for testing, as a known issue with PyAudio affects its handling of echo. You may experience unexpected interruptions if running the samples with open speakers.
+Ubuntu/Debian:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y portaudio19-dev
+```
+
+### 2) No microphone/speaker audio
+
+- Verify OS input/output devices.
+- Use a headset to reduce feedback and accidental interruptions.
+- Check that sample rates are supported by your device.
+
+### 3) AWS authentication or Bedrock access errors
+
+- Confirm credentials are set in environment or AWS profile.
+- Confirm model access for Nova Sonic in your AWS account/region.
+- Verify region is aligned with enabled model access.
+
+### 4) Frequent disconnects
+
+- Check network stability.
+- Review reconnect and keepalive logs in `logs/bedrock_stream.log`.
+- Adjust `KEEPALIVE_INTERVAL_S` and reconnect settings if needed.
+
+## Known Limitations
+
+- Open-speaker testing can trigger feedback/interruptions; headset use is recommended.
+- `trackOrderTool` is simulated mock logic (no real order backend).
+- `latest5.py` may diverge from the modular runtime and is not the recommended primary path.

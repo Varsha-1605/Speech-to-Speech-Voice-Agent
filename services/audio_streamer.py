@@ -3,7 +3,7 @@ import logging
 import pyaudio
 from config import INPUT_SAMPLE_RATE, OUTPUT_SAMPLE_RATE, CHANNELS, FORMAT, CHUNK_SIZE
 from core.stream_pool import StreamPool
-from utils.helpers import time_it, time_it_async
+from utils import time_it, time_it_async
 
 
 # Audio Streamer
@@ -54,9 +54,6 @@ class AudioStreamer:
                 self._forward_audio(in_data), self.loop
             )
         return (None, pyaudio.paContinue)
-
-    # async def _forward_audio(self, audio_data: bytes):
-    #     self.stream_pool.add_audio_chunk(audio_data)
 
     async def _forward_audio(self, audio_data: bytes):
         if not self.stream_pool.assistant_speaking:

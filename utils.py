@@ -71,7 +71,7 @@ class TurnTimer:
         if self.t0 is None or self.t2 is not None:
             return None
         self.t2 = time.perf_counter()
-        ttfa_ms      = (self.t2 - self.t0) * 1000
+        ttfa_ms = (self.t2 - self.t0) * 1000
         synthesis_ms = (self.t2 - self.t1) * 1000 if self.t1 else None
 
         if synthesis_ms is not None:
@@ -89,3 +89,23 @@ class TurnTimer:
             )
         return self.t2 - self.t0
 
+
+
+# Timing helpers
+def time_it(label: str, fn):
+    _log = logging.getLogger("bedrock_stream.timing")
+    _log.debug("Starting timed block: %s", label)
+    t0 = time.perf_counter()
+    result = fn()
+    elapsed = time.perf_counter() - t0
+    _log.info("Timed block [%s] completed in %.4f s", label, elapsed)
+    return result
+
+async def time_it_async(label: str, fn):
+    _log = logging.getLogger("bedrock_stream.timing")
+    _log.debug("Starting async timed block: %s", label)
+    t0 = time.perf_counter()
+    result = await fn()
+    elapsed = time.perf_counter() - t0
+    _log.info("Async timed block [%s] completed in %.4f s", label, elapsed)
+    return result

@@ -1,6 +1,6 @@
 import logging
 import asyncio
-from utils.logging_setup import setup_logging
+from utils import setup_logging
 from core.stream_pool import StreamPool
 from services.audio_streamer import AudioStreamer
 from dotenv import load_dotenv

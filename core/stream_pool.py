@@ -215,7 +215,7 @@ class StreamPool:
         t0 = time.perf_counter()
 
         if self._spare and self._spare.is_active:
-            # ── Fast path: spare is already warm ──
+            # Fast path: spare is already warm
             self._log.info("Promoting warm spare to active (instant reconnect)")
             old_active = self.active
             self.active = self._spare
@@ -225,7 +225,7 @@ class StreamPool:
             # Close the old active quietly in the background
             asyncio.create_task(self._close_quietly(old_active))
         else:
-            # ── Slow path: no warm spare, open a new one with backoff ──
+            # Slow path: no warm spare, open a new one with backoff
             delay = min(RECONNECT_BASE_DELAY * (2 ** (attempt - 1)), 30.0)
             self._log.warning("No warm spare available — waiting %.1f s before reconnect", delay)
             await asyncio.sleep(delay)
@@ -262,12 +262,12 @@ class StreamPool:
         except Exception:
             pass
 
-    # ── Send audio content start on the current active stream ────────────────
+    # Send audio content start on the current active stream
     async def send_audio_content_start_event(self):
         if self.active:
             await self.active.send_audio_content_start_event()
 
-    # ── Close everything ─────────────────────────────────────────────────────
+    # Close everything
     async def close(self):
         self._log.info("StreamPool closing")
         self._closed = True

@@ -1,17 +1,15 @@
 import logging
 import asyncio
-import uuid
-import pyaudio
-import json
 import base64
+import uuid
+import json
 from aws_sdk_bedrock_runtime.client import BedrockRuntimeClient, InvokeModelWithBidirectionalStreamOperationInput
 from aws_sdk_bedrock_runtime.models import InvokeModelWithBidirectionalStreamInputChunk, BidirectionalInputPayloadPart
-from aws_sdk_bedrock_runtime.config import Config
 from smithy_aws_core.identity.environment import EnvironmentCredentialsResolver
+from aws_sdk_bedrock_runtime.config import Config
+from utils import TurnTimer, time_it_async
 from config import AUDIO_QUEUE_MAXSIZE
-from utils.logging_setup import TurnTimer
-from utils.helpers import time_it_async
-from tools.tool_processor import ToolProcessor
+from tool_handler import ToolHandler
 from services.events import Events
 from dotenv import load_dotenv
 
@@ -46,10 +44,10 @@ class BedrockStreamManager:
         # Use an Event for clean active/inactive signalling
         self._active = asyncio.Event()
 
-        self.barge_in        = False
-        self.bedrock_client  = None
+        self.barge_in = False
+        self.bedrock_client = None
         self.stream_response = None
-        self.response_task   = None
+        self.response_task = None
 
         # barge-in tracking
         self._barge_in_count = 0
@@ -62,21 +60,25 @@ class BedrockStreamManager:
         self.role = None
 
         # Session identifiers
-        self.prompt_name       = str(uuid.uuid4())
-        self.content_name      = str(uuid.uuid4())
+        self.prompt_name = str(uuid.uuid4())
+        self.content_name = str(uuid.uuid4())
         self.audio_content_name = str(uuid.uuid4())
 
         # Tool state
         self.toolUseContent = ""
-        self.toolUseId      = ""
-        self.toolName       = ""
+        self.toolUseId = ""
+        self.toolName = ""
         self.pending_tool_tasks: dict[str, asyncio.Task] = {}
 
         # Per-turn latency tracking
-        self._turn_number  = 0
+        self._turn_number = 0
         self._turn_timer: TurnTimer | None = None
 
-        self.tool_processor = ToolProcessor()
+        # self.tool_processor = ToolProcessor()
+        self.tool_handler = ToolHandler(
+            send_fn=self._send,
+            prompt_name_fn=lambda: self.prompt_name,
+        )
         self._log.debug("prompt=%s audio_content=%s", self.prompt_name, self.audio_content_name)
 
     # Properties
@@ -94,7 +96,7 @@ class BedrockStreamManager:
         )
         self.bedrock_client = BedrockRuntimeClient(config=config)
 
-    # ── Stream init ─────────────────────────────────────────────────────────
+    # Stream initialization
     async def initialize_stream(self):
         self._log.info("Opening bidirectional stream")
         if not self.bedrock_client:
@@ -144,7 +146,7 @@ class BedrockStreamManager:
         except Exception as exc:
             self._log.exception("Error sending event: %s", exc)
 
-    # Public send helpers
+    # send helpers
     async def send_audio_content_start_event(self):
         await self._send(Events.content_start_audio(self.prompt_name, self.audio_content_name))
 
@@ -195,41 +197,6 @@ class BedrockStreamManager:
             except Exception as exc:
                 self._log.exception("Audio input processor error: %s", exc)
         self._log.debug("Audio input processor stopped — chunks sent: %d", chunks_sent)
-
-    # Tool handling
-    def handle_tool_request(self, tool_name: str, tool_content, tool_use_id: str):
-        content_name = str(uuid.uuid4())
-        self._log.info("Scheduling tool [%s] id=%s content=%s",
-                       tool_name, tool_use_id, content_name)
-        task = asyncio.create_task(
-            self._execute_tool_and_send_result(
-                tool_name, tool_content, tool_use_id, content_name
-            )
-        )
-        self.pending_tool_tasks[content_name] = task
-        task.add_done_callback(
-            lambda t: self._on_tool_done(t, content_name)
-        )
-
-    def _on_tool_done(self, task: asyncio.Task, content_name: str):
-        self.pending_tool_tasks.pop(content_name, None)
-        if not task.cancelled() and (exc := task.exception()):
-            self._log.error("Tool task [%s] failed: %s", content_name, exc)
-
-    async def _execute_tool_and_send_result(
-        self, tool_name: str, tool_content, tool_use_id: str, content_name: str
-    ):
-        try:
-            result = await self.tool_processor.process_tool_async(tool_name, tool_content)
-        except Exception as exc:
-            self._log.exception("Tool [%s] execution error: %s", tool_name, exc)
-            result = {"error": f"Tool execution failed: {exc}"}
-
-        # Send result regardless of success/failure
-        await self._send(Events.content_start_tool(self.prompt_name, content_name, tool_use_id))
-        await self._send(Events.tool_result(self.prompt_name, content_name, result))
-        await self._send(Events.content_end(self.prompt_name, content_name))
-        self._log.info("Tool [%s] result sent to Bedrock", tool_name)
 
     # Response processor
     async def _process_responses(self):
@@ -298,7 +265,6 @@ class BedrockStreamManager:
                     self._barge_in_count = 0
                     self._active.clear()  # triggers reconnect via _watch_active
 
-
             if self.role == "ASSISTANT":
                 # T1 — first text token from the model this turn
                 if self._turn_timer:
@@ -323,14 +289,14 @@ class BedrockStreamManager:
 
         elif "toolUse" in event:
             self.toolUseContent = event["toolUse"]
-            self.toolName       = event["toolUse"]["toolName"]
-            self.toolUseId      = event["toolUse"]["toolUseId"]
+            self.toolName = event["toolUse"]["toolName"]
+            self.toolUseId = event["toolUse"]["toolUseId"]
             self._log.info("toolUse — name=%s id=%s", self.toolName, self.toolUseId)
 
         elif "contentEnd" in event:
             ce = event["contentEnd"]
             if ce.get("type") == "TOOL":
-                self.handle_tool_request(self.toolName, self.toolUseContent, self.toolUseId)
+                self.tool_handler.schedule(self.toolName, self.toolUseContent, self.toolUseId)
             elif self.role == "USER":
                 # T0 — user finished speaking; start a fresh timer for this turn
                 self._turn_number += 1
@@ -342,8 +308,6 @@ class BedrockStreamManager:
                 if self._speaking_cooldown_task and not self._speaking_cooldown_task.done():
                     self._speaking_cooldown_task.cancel()
                 self._speaking_cooldown_task = asyncio.create_task(self._clear_speaking_flag())
-
-                
 
         elif "completionEnd" in event:
             self._log.info("completionEnd")

@@ -2,7 +2,7 @@ import json
 from config import INPUT_SAMPLE_RATE, OUTPUT_SAMPLE_RATE
 # Event builders
 class Events:
-    """Pure-function JSON event builders — no string-template injection risk."""
+    """JSON event builders for communicating with the assistant via the StreamPool."""
 
     @staticmethod
     def session_start(max_tokens=1024, top_p=0.9, temperature=0.7) -> str:
